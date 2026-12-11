@@ -114,7 +114,7 @@ already running.
 
 Levelrail takes the host, port, user, database and TLS mode as separate fields. It does not parse a connection string, so split the vendor's URL into those fields. It does build a URL for your app from them: Postgres gets `?sslmode=<mode>`, MongoDB gets `?tls=true` and Redis gets the `rediss://` scheme when TLS mode is `require`. A `mongodb+srv://` URL is not accepted as input (see Atlas below).
 
-None of the recipes below has been run against the real vendor service. They are derived from reading `internal/extdb` and the vendors' own pricing pages. Free-tier figures were read on 2026-11-01 and change, so recheck them.
+None of the recipes below has been run against the real vendor service, except Prisma Postgres, which says how it was checked. The others are derived from reading `internal/extdb` and the vendors' own pricing pages. Free-tier figures were read on 2026-11-01 and change, so recheck them.
 
 One effect applies to every scale-to-zero service. The health probe runs every five minutes by default and opens a real connection, which can keep an idle database awake and use up free compute or command allowances. Set `APP_EXTERNAL_DB_PROBE_INTERVAL` to a longer interval, or `0` to turn it off, for these.
 
@@ -129,6 +129,13 @@ One effect applies to every scale-to-zero service. The health probe runs every f
 - Fields: the host, port, user and database from the project's **Connect** page, TLS mode `require`. The pooler user has the form `postgres.<project-ref>`, which the user field accepts.
 - Free plan: 500 MB database size, 2 active projects, and projects are paused after 1 week of inactivity. Whether a probe counts as activity is not verified.
 - Whether your network can reach the direct host over IPv4 depends on the plan. Use the pooler host if the test says `unreachable`.
+
+### Prisma Postgres
+
+- Fields: host `db.prisma.io`, port 5432, database `postgres`, the user and password from the database's connection string, TLS mode `require`. Plain connections are closed by the service, and with TLS mode `disable` the test reports `unknown` ("server closed the connection unexpectedly"), not `tls_error`. A wrong user or password is also reported as `unknown`, with the reason "Your Postgres credentials are incorrect".
+- Use the direct host `db.prisma.io` for the record. The pooled host `pooled.db.prisma.io` takes the same fields and passes the connection test, and its URL works from an app, but it refuses the session options the [database viewer](/database-viewer) sets when it connects, so the viewer fails there with "Failed to connect to upstream database". If an app needs the pooled host, add it as a second record.
+- The login is a restricted superuser and `CREATE ROLE` is refused, so viewer reads carry the superuser warning, and they are blocked when `explorer.external_superuser_reads` is `refuse`. The `statement_timeout` the viewer sets at connect time is not applied (it reads back as 0), so a long query is ended by the viewer's own timeout a few seconds later.
+- Checked on 2026-12-11 by running the probe, the viewer commands and the app URL from `internal/extdb` and `internal/dbviewer` against a real database (PostgreSQL 17.2) with a local `psql` in place of the helper container. **Test connection** in a real helper container and injection into a running app container were not run.
 
 ### Upstash (Redis)
 
@@ -164,12 +171,13 @@ The health probe does not verify the server certificate when the mode is `requir
 
 ### Per provider: the fields to enter
 
-Every row is untested. Each one is a starting point to check with **Test connection**, not a verified recipe (pending run).
+Every row except Prisma Postgres is untested. Each one is a starting point to check with **Test connection**, not a verified recipe (pending run).
 
 | Provider | Engine | Host and port | TLS mode to try first | App URL shape |
 | --- | --- | --- | --- | --- |
 | Neon | postgres | the host from the Neon console, without `-pooler` for a first test, port 5432 | `require` | `postgres://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require` |
 | Supabase | postgres | the host and port from the project's Connect page | `require` | `postgres://USER:PASSWORD@HOST:PORT/DATABASE?sslmode=require` |
+| Prisma Postgres | postgres | `db.prisma.io` (the direct host), port 5432 | `require` | `postgres://USER:PASSWORD@db.prisma.io:5432/postgres?sslmode=require` |
 | Upstash | redis | `<name>.upstash.io` and the port shown in the console | `require` | `rediss://default:PASSWORD@HOST:PORT` |
 | MongoDB Atlas | mongodb | one shard hostname and port 27017 (SRV URLs are not accepted) | `require` | `mongodb://USER:PASSWORD@HOST:27017/DATABASE?tls=true` |
 | Self-hosted Postgres on a LAN | postgres | the server IP and port 5432 | `prefer`, then `require` if the server offers TLS | `postgres://USER:PASSWORD@IP:5432/DATABASE?sslmode=prefer` |
